@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<!-- Playables SDK -->
+<script>// Playables SDK v1.0.0
+// Game lifecycle bridge: rAF-based game-ready detection + event communication
+(function() {
+  'use strict';
+
+  // Idempotency: skip if already initialized (e.g., server-side injection
+  // followed by client-side inject-javascript via the Bloks webview component).
+  if (window.playablesSDK) return;
+
+  var HANDLER_NAME = 'playablesGameEventHandler';
+  var ANDROID_BRIDGE_NAME = '_MetaPlayablesBridge';
+  var RAF_FRAME_THRESHOLD = 3;
+
+  var gameReadySent = false;
+  var firstInteractionSent = false;
+  var errorSent = false;
+  var frameCount = 0;
+  var originalRAF = window.requestAnimationFrame;
+
+  // --- Transport Layer ---
+
+  function hasIOSBridge() {
+    return !!(window.webkit &&
+              window.webkit.messageHandlers &&
+              window.webkit.messageHandlers[HANDLER_NAME]);
+  }
+
+  function hasAndroidBridge() {
+    return !!(window[ANDROID_BRIDGE_NAME] &&
+              typeof window[ANDROID_BRIDGE_NAME].postEvent === 'function');
+  }
+
+  function isInIframe() {
+    return !!(window.parent && window.parent !== window);
+  }
+
+  function sendEvent(eventName, payload) {
+    var message = {
+      type: eventName,
+      payload: payload || {},
+      timestamp: Date.now()
+    };
+
+    if (hasIOSBridge()) {
+      try {
+        window.webkit.messageHandlers[HANDLER_NAME].postMessage(message);
+      } catch (e) { /* ignore */ }
+      return;
+    }
+
+    if (hasAndroidBridge()) {
+    try {
+      var p = payload || {};
+      p.__secureToken = window.__fbAndroidBridgeAuthToken || '';
+      p.timestamp = message.timestamp;
+      window[ANDROID_BRIDGE_NAME].postEvent(
+        eventName,
+        JSON.stringify(p)
+      );
+    } catch (e) { /* ignore */ }
+    return;
+  }
+
+    if (isInIframe()) {
+      try {
+        window.parent.postMessage(message, '*');
+      } catch (e) { /* ignore */ }
+      return;
+    }
+  }
+
+  // --- rAF Game-Ready Detection ---
+
+  function onFrame() {
+    if (gameReadySent) return;
+
+    frameCount++;
+    if (frameCount >= RAF_FRAME_THRESHOLD) {
+      gameReadySent = true;
+      sendEvent('game_ready', {
+        frame_count: frameCount,
+        detected_at: Date.now()
+      });
+      return;
+    }
+
+    originalRAF.call(window, onFrame);
+  }
+
+  if (originalRAF) {
+    window.requestAnimationFrame = function(callback) {
+      if (!gameReadySent) {
+        return originalRAF.call(window, function(timestamp) {
+          frameCount++;
+          if (frameCount >= RAF_FRAME_THRESHOLD && !gameReadySent) {
+            gameReadySent = true;
+            sendEvent('game_ready', {
+              frame_count: frameCount,
+              detected_at: Date.now()
+            });
+          }
+          callback(timestamp);
+        });
+      }
+      return originalRAF.call(window, callback);
+    };
+  }
+
+  // --- First User Interaction Detection ---
+
+  function setupFirstInteractionDetection() {
+    var events = ['touchstart', 'mousedown', 'keydown'];
+
+    function onFirstInteraction() {
+      if (firstInteractionSent) return;
+      firstInteractionSent = true;
+      sendEvent('user_interaction_start', null);
+
+      for (var i = 0; i < events.length; i++) {
+        document.removeEventListener(events[i], onFirstInteraction, true);
+      }
+    }
+
+    for (var i = 0; i < events.length; i++) {
+      document.addEventListener(events[i], onFirstInteraction, true);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', setupFirstInteractionDetection);
+  } else {
+    setupFirstInteractionDetection();
+  }
+
+  // --- Auto Error Capture ---
+
+  window.addEventListener('error', function(event) {
+    if (errorSent) return;
+    errorSent = true;
+    sendEvent('error', {
+      message: event.message || 'Unknown error',
+      source: event.filename || '',
+      lineno: event.lineno || 0,
+      colno: event.colno || 0,
+      auto_captured: true
+    });
+  });
+
+  window.addEventListener('unhandledrejection', function(event) {
+    if (errorSent) return;
+    errorSent = true;
+    var reason = event.reason;
+    sendEvent('error', {
+      message: (reason instanceof Error) ? reason.message : String(reason),
+      type: 'unhandled_promise_rejection',
+      auto_captured: true
+    });
+  });
+
+  // --- Public API ---
+
+  window.playablesSDK = {
+    complete: function(score) {
+      sendEvent('game_ended', {
+        score: score,
+        completed: true
+      });
+    },
+
+    error: function(message) {
+      if (errorSent) return;
+      errorSent = true;
+      sendEvent('error', {
+        message: message || 'Unknown error',
+        auto_captured: false
+      });
+    },
+
+    sendEvent: function(eventName, payload) {
+      if (!eventName || typeof eventName !== 'string') return;
+      sendEvent(eventName, payload);
+    }
+  };
+
+  // Kick off rAF detection in case no game code calls rAF immediately
+  if (originalRAF) {
+    originalRAF.call(window, onFrame);
+  }
+})();</script>
+<!-- PLAYABLE_TOUCH_PATCH_V1 --><script>
+(function() {
+  if (window.__playableTouchPatchInstalled) return;
+  window.__playableTouchPatchInstalled = true;
+  var origAdd = EventTarget.prototype.addEventListener;
+  var blockedTypes = { touchstart: 1, touchmove: 1, wheel: 1 };
+  EventTarget.prototype.addEventListener = function(type, listener, options) {
+    if (blockedTypes[type]) {
+      if (options === undefined || options === null) {
+        options = { passive: true };
+      } else if (typeof options === 'boolean') {
+        options = { capture: options, passive: true };
+      } else {
+        options = Object.assign({}, options, { passive: true });
+      }
+    }
+    return origAdd.call(this, type, listener, options);
+  };
+})();
+</script><script>window.Intl=window.Intl||{};Intl.t=function(s){return(Intl._locale&&Intl._locale[s])||s;};</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mara's Space Book</title>
+<style>
+  *{box-sizing:border-box}
+  :root{
+    --bg:#060913;
+    --card:#101625;
+    --card2:#151d30;
+    --text:#e6eaf7;
+    --muted:#93a1bb;
+    --purple:#7c3aed;
+    --purple2:#5b21b6;
+    --border:#22304a;
+    --good:#22c55e;
+    --bad:#ef4444;
+  }
+  body{
+    margin:0;
+    font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial;
+    background: radial-gradient(1200px 600px at 70% -10%, #1a1440 0%, transparent 60%), var(--bg);
+    color:var(--text);
+    min-height:100vh;
+  }
+  .container{max-width:1120px;margin:0 auto;padding:0 20px}
+  header{
+    background:linear-gradient(135deg,#7c3aed 0%,#6366f1 45%,#4f46e5 100%);
+    padding:28px 0 32px;
+    position:sticky;top:0;z-index:10;
+    box-shadow:0 10px 30px rgba(79,70,229,.35);
+    border-bottom:1px solid rgba(255,255,255,.1);
+  }
+  .header-top{display:flex;align-items:center;justify-content:space-between;gap:16px}
+  h1{margin:0;font-size:clamp(1.6rem,3vw,2.4rem);letter-spacing:.3px}
+  .subtitle{margin:6px 0 0;opacity:.95;color:#e9e7ff}
+  .trophy{
+    background:rgba(0,0,0,.25);
+    border:1px solid rgba(255,255,255,.2);
+    padding:10px 16px;border-radius:999px;
+    font-weight:800;backdrop-filter:blur(6px);
+    box-shadow:inset 0 0 20px rgba(255,255,255,.08);
+    white-space:nowrap;
+  }
+  .filters{display:flex;gap:10px;flex-wrap:wrap;margin:26px 0 10px}
+  .filter-btn{
+    padding:9px 16px;border-radius999px;border:1px solid var(--border);
+    background:var(--card);color:var(--muted);cursor:pointer;font-weight:600;
+    transition:.2s;
+  }
+  .filter-btn:hover{transform:translateY(-1px);border-color:#3b4a6b}
+  .filter-btn.active{background:linear-gradient(135deg,var(--purple),#4f46e5);color:white;border-color:transparent;box-shadow:0 6px 20px rgba(124,58,237,.35)}
+  
+  .age-group{margin:28px 0 36px}
+  .age-group h2{margin:0 0 14px;font-size:1.25rem;color:#c4b5fd;letter-spacing:.3px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:18px}
+  
+  .badge-card{
+    position:relative;background:linear-gradient(180deg,var(--card),var(--card2));
+    border:1px solid var(--border);border-radius:22px;padding:22px;
+    text-align:center;transition:.25s;overflow:hidden;
+    box-shadow:0 8px 24px rgba(0,0,0,.35);
+  }
+  .badge-card:hover{transform:translateY(-4px);box-shadow:0 14px 34px rgba(76,29,149,.35);border-color:#3a4b74}
+  .badge-card.earned{border-color:rgba(34,197,94,.5);box-shadow:0 0 0 2px rgba(34,197,94,.2) inset,0 10px 30px rgba(34,197,94,.15)}
+  .badge-status{position:absolute;top:12px;right:12px;width:28px;height:28px;border-radius:50%;background:#0b1222;border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:.9rem;color:#7dd3fc}
+  .badge-card.earned .badge-status{background:var(--good);color:#052e12;border-color:transparent}
+  .badge-icon{font-size:3rem;margin:6px 0 8px;filter:drop-shadow(0 6px 12px rgba(124,58,237,.35))}
+  .badge-card h3{margin:6px 0 6px;font-size:1.15rem}
+  .badge-card p{margin:0 0 16px;color:var(--muted);font-size:.95rem;min-height:40px}
+  .play-btn{
+    width:100%;padding:11px 14px;border:none;border-radius:12px;cursor:pointer;
+    font-weight:800;letter-spacing:.2px;color:white;
+    background:linear-gradient(135deg,var(--purple),#4f46e5);
+    box-shadow:0 8px 20px rgba(79,70,229,.35);transition:.2s;
+  }
+  .play-btn:hover{filter:brightness(1.05);transform:translateY(-1px)}
+  
+  /* Modal */
+  .modal{position:fixed;inset:0;background:rgba(3,6,15,.8);display:flex;align-items:center;justify-content:center;z-index:100;padding:18px;opacity:0;pointer-events:none;transition:.25s}
+  .modal.active{opacity:1;pointer-events:auto}
+  .modal-content{
+    width100%;max-width:560px;background:linear-gradient(180deg,#0b1122,#0a0f1c);
+    border:1px solid var(--border);border-radius:24px;padding:26px;position:relative;
+    box-shadow:0 20px 60px rgba(0,0,0,.6);
+    max-height:90vh;overflow:auto;
+  }
+  #closeModal{position:absolute;top:10px;right:12px;width:36px;height:36px;border-radius:10px;border:1px solid var(--border);background:#0f172a;color:#9aa7c2;cursor:pointer;font-size:1.2rem}
+  #closeModal:hover{background:#152036}
+  #gameTitle{margin:4px 0 18px;color:#d8cfff;font-size:1.35rem}
+  
+  /* Matching */
+  .match-grid{display:grid;gap:10px;grid-template-columns:repeat(4,1fr)}
+  .match-card{aspect-ratio:1;background:#0f172a;border:2px solid #24324f;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:2rem;cursor:pointer;transition:.2s;user-select:none}
+  .match-card:hover{border-color:#475a83;transform:translateY(-2px)}
+  .match-card.flipped{background:#2e1065;border-color:#7c3aed;box-shadow:0 0 20px rgba(124,58,237,.35) inset}
+  .match-card.matched{background:#052e1a;border-color:var(--good);opacity:.85}
+  
+  /* Whack */
+  .whack-q{text-align:center;font-size:1.4rem;margin:6px 0 16px;color:#e0e7ff}
+  .whack-holes{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+  .whack-hole{background:#0f172a;border:2px solid #26344f;padding:18px;border-radius:16px;font-size:1.35rem;font-weight:800;color:var(--text);cursor:pointer;transition:.15s}
+  .whack-hole:hover{border-color:#7c3aed;transform:translateY(-2px)}
+  .whack-hole.hit{background:#052e1a;border-color:var(--good)}
+  .whack-hole.miss{background:#3a0a0a;border-color:var(--bad)}
+  .progress{text-align:center;margin-top:12px;color:var(--muted)}
+  
+  /* Code */
+  .code-display{height:86px;background:#020617;border:2px solid #26344f;border-radius:16px;display:flex;align-items:center;justify-content:center;font-size:3rem;margin-bottom:12px;letter-spacing:2px}
+  .code-msg{text-align:center;color:#bda7ff;min-height:24px;margin:0 0 12px}
+  .code-pad{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+  .code-btn{background:#0f172a;border:2px solid #26344f;padding:16px;border-radius:14px;font-size:2rem;cursor:pointer;transition:.15s}
+  .code-btn:hover{border-color:#7c3aed;transform:scale(1.04)}
+  
+  /* Quiz */
+  .quiz-box h3{margin:0 0 14px;font-size:1.25rem}
+  .quiz-options{display:grid;gap:10px}
+  .quiz-opt{background:#0f172a;border:2px solid #26344f;padding:12px 14px;border-radius:12px;text-align:left;color:var(--text);cursor:pointer;font-size:1rem;transition:.15s}
+  .quiz-opt:hover{border-color:#7c3aed}
+  .quiz-opt.correct{background:#052e1a;border-color:var(--good)}
+  .quiz-opt.wrong{background:#3a0a0a;border-color:var(--bad)}
+  .quiz-progress{text-align:center;margin-top:12px;color:#7f8bad;font-size:.9rem}
+  
+  .win{text-align:center;padding:20px 10px}
+  .win-icon{font-size:4rem;margin-bottom:8px;animation:pop .6s ease}
+  @keyframes pop{0%{transform:scale(.6)}60%{transform:scale(1.15)}100%{transform:scale(1)}}
+  
+  footer{color:#6d7a95;text-align:center;padding:30px 0 50px;font-size:.9rem}
+  @media(max-width:560px){.grid{grid-template-columns:1fr 1fr}.match-grid{grid-template-columns:repeat(4,1fr)}}
+</style>
+</head>
+<body>
+<header>
+  <div class="container">
+    <div class="header-top">
+      <div>
+        <h1>🚀 Mara's Space Book</h1>
+        <p class="subtitle">Planets, rockets & stars — collect all 12 space badges!</p>
+      </div>
+      <div class="trophy"><span id="trophyCount">0</span>/12 🏆</div>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+  <div class="filters">
+    <button class="filter-btn active" data-filter="all">All Ages</button>
+    <button class="filter-btn" data-filter="4-6">Ages 4-6</button>
+    <button class="filter-btn" data-filter="7-9">Ages 7-9</button>
+    <button class="filter-btn" data-filter="10-12">Ages 10-12</button>
+  </div>
+
+  <section class="age-group" data-age="4-6">
+    <h2>Ages 4-6</h2>
+    <div class="grid">
+      <div class="badge-card" data-id="match-46" data-type="match" data-age="4-6">
+        <div class="badge-status"></div>
+        <div class="badge-icon">🪐</div>
+        <h3>Planet Match</h3>
+        <p>Find the matching planets</p>
+        <button class="play-btn">Play</button>
+      </div>
+      <div class="badge-card" data-id="whack-46" data-type="whack" data-age="4-6">
+        <div class="badge-status"></div>
+        <div class="badge-icon">🚀</div>
+        <h3>Rocket Count</h3>
+        <p>Count the rockets and stars</p>
+        <button class="play-btn">Play</button>
+      </div>
+      <div class="badge-card" data-id="code-46" data-type="code" data-age="4-6">
+        <div class="badge-status"></div>
+        <div class="badge-icon">🌌</div>
+        <h3>Galaxy Colors</h3>
+        <p>Remember the star pattern</p>
+        <button class="play-btn">Play</button>
+      </div>
+      <div class="badge-card" data-id="quiz-46" data-type="quiz" data-age="4-6">
+        <div class="badge-status"></div>
+        <div class="badge-icon">👽</div>
+        <h3>Space Quiz Jr</h3>
+        <p>First space facts</p>
+        <button class="play-btn">Play</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="age-group" data-age="7-9">
+    <h2>Ages 7-9</h2>
+    <div class="grid">
+      <div class="badge-card" data-id="match-79" data-type="match" data-age="7-9">
+        <div class="badge-status"></div>
+        <div class="badge-icon">👾</div>
+        <h3>Alien Pairs</h3>
+        <p>Match the alien friends</p>
+        <button class="play-btn">Play</button>
+      </div>
+      <div class="badge-card" data-id="whack-79" data-type="whack" data-age="7-9">
+        <div class="badge-status"></div>
+        <div class="badge-icon">🛰️</div>
+        <h3>Orbit Math</h3>
+        <p>Addition in orbit</p>
+        <button class="play-btn">Play</button>
+      </div>
+      <div class="badge-card" data-id="code-79" data-type="code" data-age="7-9">
+        <div class="badge-status"></div>
+        <div class="badge-icon">✨</div>
+        <h3>Constellation Code</h3>
+        <p>Crack the 4-step star code</p>
+        <button class="play-btn">Play</button>
+      </div>
+      <div class="badge-card" data-id="quiz-79" data-type="quiz" data-age="7-9">
+        <div class="badge-status"></div>
+        <div class="badge-icon">🌙</div>
+        <h3>Solar System Quiz</h3>
+        <p>Planets and moons</p>
+        <button class="play-btn">Play</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="age-group" data-age="10-12">
+    <h2>Ages 10-12</h2>
+    <div class="grid">
+      <div class="badge-card" data-id="match-1012" data-type="match" data-age="10-12">
+        <div class="badge-status"></div>
+        <div class="badge-icon">🌠</div>
+        <h3>Deep Space Match</h3>
+        <p>Galaxies and nebulae</p>
+        <button class="play-btn">Play</button>
+      </div>
+      <div class="badge-card" data-id="whack-1012" data-type="whack" data-age="10-12">
+        <div class="badge-status"></div>
+        <div class="badge-icon">🌑</div>
+        <h3>Gravity Math</h3>
+        <p>Multiplication challenge</p>
+        <button class="play-btn">Play</button>
+      </div>
+      <div class="badge-card" data-id="code-1012" data-type="code" data-age="10-12">
+        <div class="badge-status"></div>
+        <div class="badge-icon">🛸</div>
+        <h3>Mission Code</h3>
+        <p>5-step space master</p>
+        <button class="play-btn">Play</button>
+      </div>
+      <div class="badge-card" data-id="quiz-1012" data-type="quiz" data-age="10-12">
+        <div class="badge-status"></div>
+        <div class="badge-icon">☄️</div>
+        <h3>Universe Quiz</h3>
+        <p>Stars, black holes & more</p>
+        <button class="play-btn">Play</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="gameModal" class="modal">
+  <div class="modal-content">
+    <button id="closeModal">✕</button>
+    <h2 id="gameTitle">Game</h2>
+    <div id="gameArea"></div>
+  </div>
+</div>
+
+<footer>made for Mara — explore space safely ✨</footer>
+
+<script>
+const matchSets = {
+  '4-6': ['🪐','🌍','🌙','⭐'],
+  '7-9': ['👾','👽','🛸','🚀','🛰️','☄️'],
+  '10-12': ['🌌','🌠','🌑','🪐','⭐','☀️']
+};
+const quizBank = {
+  '4-6': [
+    {q:'What do astronauts wear?', o:['Spacesuit','Swimsuit','Pajamas'], c:0},
+    {q:'Which is a planet?', o:['Mars','Car','Tree'], c:0},
+    {q:'What shines in the night sky?', o:['Stars','Rocks','Fish'], c:0}
+  ],
+  '7-9': [
+    {q:'Which planet is known as the Red Planet?', o:['Mars','Venus','Jupiter'], c:0},
+    {q:'What do we call a group of stars?', o:['Constellation','Ocean','Mountain'], c:0},
+    {q:'Which planet has rings?', o:['Saturn','Earth','Mercury'], c:0}
+  ],
+  '10-12': [
+    {q:'What is the largest planet?', o:['Jupiter','Earth','Neptune'], c:0},
+    {q:'What causes a black hole?', o:['Collapsing star','Rain','Wind'], c:0},
+    {q:'How long does sunlight take to reach Earth?', o:['8 minutes','1 hour','1 day'], c:0}
+  ]
+};
+
+const LS_KEY = 'maraSpaceBadges';
+let badges = JSON.parse(localStorage.getItem(LS_KEY) || '{}');
+
+const modal = document.getElementById('gameModal');
+const gameArea = document.getElementById('gameArea');
+const gameTitle = document.getElementById('gameTitle');
+const trophyCount = document.getElementById('trophyCount');
+document.getElementById('closeModal').onclick = closeModal;
+modal.addEventListener('click', e => { if(e.target===modal) closeModal(); });
+
+function save(){ localStorage.setItem(LS_KEY, JSON.stringify(badges)); }
+function updateUI(){
+  document.querySelectorAll('.badge-card').forEach(card=>{
+    const id = card.dataset.id;
+    const status = card.querySelector('.badge-status');
+    const btn = card.querySelector('.play-btn');
+    if(badges[id]){ card.classList.add('earned'); status.textContent='✓'; btn.textContent='Play Again'; }
+    else{ card.classList.remove('earned'); status.textContent=''; btn.textContent='Play'; }
+  });
+  trophyCount.textContent = Object.keys(badges).length;
+}
+updateUI();
+
+document.querySelectorAll('.play-btn').forEach(btn=>{
+  btn.addEventListener('click', e=>{
+    const card = e.target.closest('.badge-card');
+    openGame(card.dataset.id, card.dataset.type, card.dataset.age, card.querySelector('h3').textContent);
+  });
+});
+
+document.querySelectorAll('.filter-btn').forEach(b=>{
+  b.addEventListener('click', ()=>{
+    document.querySelectorAll('.filter-btn').forEach(x=>x.classList.remove('active'));
+    b.classList.add('active');
+    const f = b.dataset.filter;
+    document.querySelectorAll('.age-group').forEach(sec=>{
+      sec.style.display = (f==='all' || sec.dataset.age===f) ? 'block' : 'none';
+    });
+  });
+});
+
+function openGame(id,type,age,title){
+  gameTitle.textContent = title;
+  gameArea.innerHTML = '';
+  modal.classList.add('active');
+  if(type==='match') startMatch(age,id);
+  if(type==='whack') startWhack(age,id);
+  if(type==='code') startCode(age,id);
+  if(type==='quiz') startQuiz(age,id);
+}
+function closeModal(){ modal.classList.remove('active'); }
+
+function winGame(id){
+  badges[id]=true; save(); updateUI();
+  gameArea.innerHTML = `<div class="win"><div class="win-icon">🏆</div><h3>Badge Earned!</h3><p>You're a space explorer!</p></div>`;
+  setTimeout(closeModal,1400);
+}
+
+// MATCH
+function startMatch(age,id){
+  const set = matchSets[age];
+  const cards = [...set, ...set].sort(()=>Math.random()-0.5);
+  const grid = document.createElement('div');
+  grid.className='match-grid';
+  gameArea.appendChild(grid);
+  let first=null, second=null, lock=false, matched=0;
+  cards.forEach(emoji=>{
+    const card=document.createElement('button');
+    card.className='match-card'; card.dataset.emoji=emoji; card.innerHTML='<span>?</span>';
+    card.onclick=()=>{
+      if(lock || card.classList.contains('flipped')) return;
+      card.classList.add('flipped'); card.innerHTML=`<span>${emoji}</span>`;
+      if(!first){ first=card; }
+      else{
+        second=card; lock=true;
+        if(first.dataset.emoji===second.dataset.emoji){
+          first.classList.add('matched'); second.classList.add('matched');
+          matched+=2; first=second=null; lock=false;
+          if(matched===cards.length) winGame(id);
+        }else{
+          setTimeout(()=>{ first.classList.remove('flipped'); second.classList.remove('flipped'); first.innerHTML='<span>?</span>'; second.innerHTML='<span>?</span>'; first=second=null; lock=false; },750);
+        }
+      }
+    };
+    grid.appendChild(card);
+  });
+}
+
+// WHACK
+function startWhack(age,id){
+  let score=0; const target=5;
+  const wrap=document.createElement('div');
+  const qEl=document.createElement('div'); qEl.className='whack-q';
+  const holes=document.createElement('div'); holes.className='whack-holes';
+  const prog=document.createElement('div'); prog.className='progress';
+  prog.textContent=`Score: ${score}/${target}`;
+  wrap.append(qEl,holes,prog); gameArea.appendChild(wrap);
+  
+  function next(){
+    holes.innerHTML=''; let ans, q;
+    if(age==='4-6'){
+      const n=Math.floor(Math.random()*5)+1; q=`Count: ${'🚀'.repeat(n)}`; ans=n;
+    }else if(age==='7-9'){
+      const a=Math.floor(Math.random()*9)+2, b=Math.floor(Math.random()*9)+2; q=`${a} + ${b} = ?`; ans=a+b;
+    }else{
+      const a=Math.floor(Math.random()*7)+3, b=Math.floor(Math.random()*7)+3; q=`${a} × ${b} = ?`; ans=a*b;
+    }
+    qEl.textContent=q;
+    const opts=new Set([ans]);
+    while(opts.size<4){ let v=ans+Math.floor(Math.random()*7)-3; if(v>=0) opts.add(v); }
+    [...opts].sort(()=>Math.random()-0.5).forEach(v=>{
+      const btn=document.createElement('button'); btn.className='whack-hole'; btn.textContent=v;
+      btn.onclick=()=>{ if(v===ans){ score++; prog.textContent=`Score: ${score}/${target}`; btn.classList.add('hit'); setTimeout(next,350); if(score>=target) winGame(id);} else { btn.classList.add('miss'); setTimeout(()=>btn.classList.remove('miss'),300);} };
+      holes.appendChild(btn);
+    });
+  }
+  next();
+}
+
+// CODE
+function startCode(age,id){
+  const steps = age==='4-6'?3: age==='7-9'?4:5;
+  const pool = age==='4-6'?['🪐','🌙','⭐','🌌']: age==='7-9'?['👾','🛸','🚀','✨']: ['🌌','🌠','🌑','🪐','🛸'];
+  const seq = Array.from({length:steps}, ()=> pool[Math.floor(Math.random()*pool.length)]);
+  const display=document.createElement('div'); display.className='code-display';
+  const msg=document.createElement('p'); msg.className='code-msg'; msg.textContent='Watch the pattern...';
+  const pad=document.createElement('div'); pad.className='code-pad';
+  gameArea.append(display,msg,pad);
+  [...new Set(pool)].slice(0,4).forEach(s=>{ const b=document.createElement('button'); b.className='code-btn'; b.textContent=s; b.dataset.s=s; pad.appendChild(b); });
+  let idx=0, showing=true;
+  function show(i=0){ if(i>=seq.length){ showing=false; msg.textContent='Your turn! Repeat it'; display.textContent=''; return;} display.textContent=seq[i]; setTimeout(()=>{ display.textContent=''; setTimeout(()=>show(i+1),220); },700); }
+  show();
+  pad.querySelectorAll('.code-btn').forEach(b=>b.onclick=()=>{
+    if(showing) return;
+    const s=b.dataset.s; display.textContent=s; setTimeout(()=>display.textContent='',250);
+    if(s===seq[idx]){ idx++; if(idx===seq.length) winGame(id); }
+    else{ msg.textContent='Oops! Watch again'; idx=0; showing=true; setTimeout(()=>show(),900); }
+  });
+}
+
+// QUIZ
+function startQuiz(age,id){
+  const qs = quizBank[age]; let i=0, correct=0;
+  const box=document.createElement('div'); box.className='quiz-box'; gameArea.appendChild(box);
+  function show(){
+    const q=qs[i]; box.innerHTML=`<h3>${q.q}</h3><div class="quiz-options"></div><div class="quiz-progress">${i+1}/${qs.length}</div>`;
+    const opts=box.querySelector('.quiz-options');
+    q.o.forEach((opt,idx)=>{
+      const b=document.createElement('button'); b.className='quiz-opt'; b.textContent=opt;
+      b.onclick=()=>{ [...opts.children].forEach(x=>x.disabled=true); if(idx===q.c){ correct++; b.classList.add('correct'); } else { b.classList.add('wrong'); opts.children[q.c].classList.add('correct'); } setTimeout(()=>{ i++; if(i<qs.length) show(); else { if(correct>=qs.length- (age==='4-6'?1:0)) winGame(id); else { box.innerHTML=`<h3>Score ${correct}/${qs.length}</h3><p>Almost! Try again to earn the badge.</p><button class="play-btn" style="margin-top:10px">Retry</button>`; box.querySelector('button').onclick=()=>{i=0;correct=0;show();}; } } },800); };
+      opts.appendChild(b);
+    });
+  }
+  show();
+}
+</script>
+<script>(function(){document.addEventListener("click",function(e){var a=e.target.closest("[data-product-id]");if(!a)return;e.preventDefault();var pid=a.getAttribute("data-product-id");if(pid)parent.postMessage({type:"ecto-artifact-link-click",productId:pid},"*")})})();</script>
+</body>
+</html>
